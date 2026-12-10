@@ -403,7 +403,8 @@ otherwise), then restart it by name. Set `REPO` and `VENV` if your paths differ.
 CI audits the locked set on every push and weekly, but nothing reads a scheduled run's
 result unless you watch it, and GitHub disables a public repository's scheduled workflows
 after 60 days without activity. Audit the deployed venv where it runs as well (for example
-`pip-audit --path /opt/venvs/doc-cache-mcp/lib/python3.13/site-packages`).
+`pip-audit --path /opt/venvs/doc-cache-mcp/current/lib/python3.13/site-packages`, the live
+release; the flat `/opt/venvs/doc-cache-mcp` is the pre-release rollback copy).
 
 The provisional tier fetches from unvetted hosts through requests and urllib3. The venv
 that runs `doc-sync.py` on its own (outside this server) needs the same floors.
