@@ -1,13 +1,16 @@
 // PM2 process definition for forge deployment.
 // Runs the installed entry point over streamable-http bound to loopback. No secrets here —
 // the server holds no credentials; its only write surface is doc-sync.yml + the docs cache.
-// Deploy (sysadmin): build /opt/venvs/doc-cache-mcp from uv.lock with the install script in
-// README.md ("Installation"), then start this. Upgrades: stop, move the venv aside, rebuild,
-// `pm2 restart doc-cache-mcp`.
+// Deploy (sysadmin): `forge-deploy doc-cache-mcp` builds each release from uv.lock (with the
+// telemetry extra) into /opt/venvs/doc-cache-mcp/releases/<sha>, moves `current` and restarts
+// this process; README.md "Deploy". A change to this file needs a delete + start (PM2 keeps
+// the exec path and env of the process it started), not a restart.
+// cwd is the venv root, not the agent-writable checkout.
 module.exports = {
   apps: [{
     name: "doc-cache-mcp",
-    script: "/opt/venvs/doc-cache-mcp/bin/doc-cache-mcp",
+    script: "/opt/venvs/doc-cache-mcp/current/bin/doc-cache-mcp",
+    cwd: "/opt/venvs/doc-cache-mcp",
     interpreter: "none",
     env: {
       LOG_LEVEL: "INFO",
@@ -16,7 +19,9 @@ module.exports = {
       DOC_CACHE_MCP_PORT: "8503",
       DOC_CACHE_MCP_DOCSYNC_PATH: "/home/ted/scripts/doc-sync.py",
       DOC_CACHE_MCP_CONFIG_PATH: "/home/ted/docs/doc-sync.yml",
-      DOC_CACHE_MCP_ALLOWLIST_PATH: "/home/ted/repos/gitea/host-forge-scripts/doc-cache-allowlist.yml",
+      // The deploy-only clone (deploy-standard p4), not the agents' working clone: the
+      // allowlist is a control, so it moves only through forge-deploy.
+      DOC_CACHE_MCP_ALLOWLIST_PATH: "/home/ted/deploy/host-forge-scripts/doc-cache-allowlist.yml",
       // Push capability (vikunja#363) — enabled 2026-08-13 so research can
       // complete docs-cache preflights unaided. The commit repo is the one
       // CONFIG_PATH resolves into: since 2026-11-11 that is the dedicated
