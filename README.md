@@ -403,7 +403,8 @@ otherwise), then restart it by name. Set `REPO` and `VENV` if your paths differ.
 CI audits the locked set on every push and weekly, but nothing reads a scheduled run's
 result unless you watch it, and GitHub disables a public repository's scheduled workflows
 after 60 days without activity. Audit the deployed venv where it runs as well (for example
-`pip-audit --path /opt/venvs/doc-cache-mcp/lib/python3.13/site-packages`).
+`pip-audit --path /opt/venvs/doc-cache-mcp/current/lib/python3.13/site-packages`, the live
+release; the flat `/opt/venvs/doc-cache-mcp` is the pre-release rollback copy).
 
 The provisional tier fetches from unvetted hosts through requests and urllib3. The venv
 that runs `doc-sync.py` on its own (outside this server) needs the same floors.
@@ -418,6 +419,15 @@ streamable-http on `127.0.0.1:8503`, with the paths, `GIT_PUSH`, the deploy key 
 pm2 start ecosystem.config.js
 pm2 logs doc-cache-mcp
 ```
+
+**forge.** `forge-deploy doc-cache-mcp` builds each release from the commit's `uv.lock`,
+with the `telemetry` extra, into `/opt/venvs/doc-cache-mcp/releases/<sha>`, checks the
+installed version against `pyproject.toml`, points `current` at it and restarts the process.
+The ecosystem file runs `current/bin/doc-cache-mcp` with the venv root as its working
+directory, and reads the allowlist from the deploy-only clone of host-forge/scripts. PM2
+keeps the exec path, cwd and env it started with, so a change to `ecosystem.config.js`
+needs a delete and start, not a restart. The install script under
+[Installation](#installation) remains the way to build a venv by hand elsewhere.
 
 The HTTP transport is stateless (`stateless_http=True`): no tool keeps session state, and
 `doc_cache_sync`'s progress notifications still arrive on the request's own stream.
