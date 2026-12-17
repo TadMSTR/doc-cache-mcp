@@ -98,6 +98,13 @@ pythonpath = ["src"]
 testpaths = ["tests"]
 asyncio_mode = "auto"
 
+[tool.coverage.report]
+# Coverage floor. Measured 88.85% on 2026-12-16 (291 tests, Python 3.13,
+# `pytest tests/ --cov=doc_cache_mcp` as ci.yml's test job runs it); the floor is that total
+# rounded down. Raise it when coverage rises. Lower it only with a dated reason in this block.
+fail_under = 88
+show_missing = true
+
 [tool.ruff]
 line-length = 100
 # A verbatim copy of host-forge-scripts' doc-sync.py (less its index step) — kept in that
