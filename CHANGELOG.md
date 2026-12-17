@@ -6,6 +6,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+### Security
+
+- **Secret scanning in CI** (`.github/workflows/secret-scan.yml`, repo standard B14). gitleaks
+  8.30.1, pinned by version and SHA-256, scans the full history of every branch on push to
+  main, on each PR and weekly. `tests/check_gitleaks_gate.py` runs first and fails the job
+  unless the scan's `--log-opts` is exactly `--all --full-history -m`, `.gitleaks.toml`
+  loads the default rules and exempts nothing outside exact listed fixtures, and every
+  planted synthetic credential (in history only, under `tests/`, in a merge resolution)
+  turns the scan red while the real tree stays green.
+- **CodeQL** (`codeql.yml`, F3) for `python` and `actions`, `security-and-quality`, weekly
+  as well; **OSSF Scorecard** (`scorecard.yml`, F4), results published; **CODEOWNERS** (F2).
+- **Dependabot** (`.github/dependabot.yml`, F11/F10): `uv` (pyproject.toml and uv.lock
+  together; dev tools grouped by name; majors ignored, as fastmcp and mcp are capped) and
+  `github-actions` (codeql-action's three subpaths move as one group). Explicit PR limits.
+- `.gitignore` covers `*.pem` as well as `*.key` (B6).
+- `.gitleaks.toml` added: the default rules, no allowlist.
+- **Coverage floor** (B9/F8): `fail_under = 88`, the total measured on 2026-12-16 (88.85%)
+  rounded down, with the measurement and date recorded above it. There was none before.
+
 ### Tests
 
 - **Re-synced `tests/fixtures/doc_sync_indexfree.py` with doc-sync.py.** The fixture still
