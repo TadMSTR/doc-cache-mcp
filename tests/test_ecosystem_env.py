@@ -140,6 +140,23 @@ def test_parser_strips_inline_comments_and_quotes(tmp_path, line, expected):
     assert env["INFLUXDB_URL"] == expected
 
 
+@pytest.mark.parametrize(
+    "text",
+    [
+        'INFLUXDB_TOKEN="fixture-first-half\nfixture-second-half"\n',
+        "INFLUXDB_TOKEN='fixture-unterminated\n",
+    ],
+    ids=["multi-line-quoted", "unterminated-quote"],
+)
+def test_a_quote_that_never_closes_leaves_the_key_unset(tmp_path, text):
+    env = _load_env(
+        _home(tmp_path, "q", "INFLUXDB_URL=http://influx.fixture.invalid:8181\n" + text)
+    )
+
+    assert "INFLUXDB_TOKEN" not in env
+    assert env["INFLUXDB_URL"] == "http://influx.fixture.invalid:8181"
+
+
 def test_missing_file_starts_with_metrics_unset(tmp_path):
     env = _load_env(_home(tmp_path, "bare", None))
 

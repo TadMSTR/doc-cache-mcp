@@ -320,10 +320,11 @@ def _import_server_fresh(env: dict[str, str]) -> str:
     import os
     import subprocess
 
-    base = {k: v for k, v in os.environ.items() if not k.startswith("INFLUXDB_")}
+    # Only PATH from the runner: nothing ambient (an OTEL endpoint, a DOC_CACHE_MCP_* path,
+    # a real INFLUXDB_URL) reaches the child, so the test neither depends on nor contacts it.
     out = subprocess.run(
         [sys.executable, "-c", "import doc_cache_mcp.server"],
-        env={**base, **env},
+        env={"PATH": os.environ.get("PATH", "/usr/bin:/bin"), **env},
         capture_output=True,
         text=True,
         check=True,

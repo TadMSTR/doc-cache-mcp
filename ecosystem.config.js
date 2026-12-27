@@ -29,7 +29,10 @@ function parseEnvFile(filePath) {
     // A quoted value keeps everything inside its quotes, `#` included; an unquoted one
     // ends at ` #`, an inline comment. Without this a commented line would hand the
     // comment text to the client as part of the URL or token.
+    // A value that opens a quote it never closes (a multi-line quoted value, cut by the
+    // line split) is dropped: the key stays unset, which the server reports at startup.
     const quoted = value.match(/^(["'])(.*?)\1(\s+#.*)?$/);
+    if (!quoted && /^["']/.test(value)) continue;
     value = quoted ? quoted[2] : value.replace(/\s+#.*$/, "");
     env[trimmed.slice(0, idx).trim()] = value;
   }
