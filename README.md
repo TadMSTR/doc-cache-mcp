@@ -435,7 +435,11 @@ installed version against `pyproject.toml`, points `current` at it and restarts 
 The ecosystem file runs `current/bin/doc-cache-mcp` with the venv root as its working
 directory, and reads the allowlist from the deploy-only clone of host-forge/scripts. It also
 reads `~/.secrets/forge.env` and passes on two names from it, `INFLUXDB_URL` and
-`INFLUXDB_TOKEN`, and nothing else; `INFLUXDB_DATABASE` is set to `forge` in the file. PM2
+`INFLUXDB_TOKEN`, and nothing else; `INFLUXDB_DATABASE` is set to `forge` in the file. A
+missing or unreadable `forge.env` leaves both unset, and the server starts with metrics off.
+PM2 stores the env it starts a process with, so `pm2 env`, `pm2 describe`, `pm2 jlist` and
+`~/.pm2/dump.pm2` all show the token: when checking the env, print key names only (`pm2 jlist
+| jq '.[] | select(.name == "doc-cache-mcp") | .pm2_env.env | keys'`). PM2
 keeps the exec path, cwd and env it started with, so a change to `ecosystem.config.js`
 needs a delete and start, not a restart. The install script under
 [Installation](#installation) remains the way to build a venv by hand elsewhere.
