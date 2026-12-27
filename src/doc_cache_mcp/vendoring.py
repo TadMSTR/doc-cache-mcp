@@ -16,11 +16,13 @@ So the copy is *generated* instead. The generated file carries a header saying s
 regeneration rather than against a stored byte-copy. Drift is then a test failure with an
 obvious fix, and editing the wrong file is caught rather than silently honoured.
 
-Regenerate after any change to ``allowlist.py``::
+Regenerate after any change to ``allowlist.py``, into a host-forge/scripts **working clone
+or worktree**, never the deployed tree::
 
-    python -m doc_cache_mcp.vendoring --write
+    python -m doc_cache_mcp.vendoring --write --dest <clone>/scripts/doc_cache_allowlist.py
 
-The vendored copy lives in a different repo (``host-forge/scripts``) — commit it there.
+The vendored copy lives in a different repo (``host-forge/scripts``) — commit it there and
+let forge-deploy ship it. ``--write`` refuses any destination under ``~/deploy/``.
 """
 
 from __future__ import annotations
@@ -30,9 +32,15 @@ import os
 import sys
 from pathlib import Path
 
-#: Default destination. ``~/scripts`` is a symlink into
-#: ``~/repos/gitea/host-forge-scripts/scripts``, so writing here writes into that repo.
-DEFAULT_VENDORED_PATH = Path.home() / "scripts" / "doc_cache_allowlist.py"
+#: The copy ``doc-sync.py`` actually imports. Since deploy-standard p4 ``~/scripts`` is a
+#: symlink into the deploy-only clone (``~/deploy/host-forge-scripts/scripts``), which only
+#: forge-deploy moves. Read it (the drift check, the default for a check without
+#: ``--write``); never write it — a write there lands outside any PR, and the next deploy
+#: finds the tree dirty or overwrites it.
+DEPLOYED_VENDORED_PATH = Path.home() / "scripts" / "doc_cache_allowlist.py"
+
+#: Writes are refused anywhere under here: the deploy-only clones live in it.
+DEPLOY_ROOT = Path.home() / "deploy"
 
 #: Prepended to the generated copy. Comments before the module docstring do not displace
 #: it — ``allowlist.__doc__`` is unchanged in the vendored module.
@@ -76,13 +84,37 @@ def render_vendored(source_text: str | None = None) -> str:
     return _HEADER + source_text
 
 
-def write_vendored(dest: Path | None = None) -> tuple[Path, bool]:
+class DeployedTreeError(ValueError):
+    """The destination resolves into the deployed tree, which only forge-deploy writes."""
+
+
+def _refuse_deployed_tree(dest: Path) -> None:
+    """Refuse a destination that resolves under ``DEPLOY_ROOT``.
+
+    A guard against mistakes, not a security boundary: it assumes no concurrent writer.
+    The check resolves ``dest`` and the write then goes by the unresolved path, so a link
+    swapped in between would not be seen. Anything that could swap one runs as the same
+    user and could write ``~/deploy`` directly.
+    """
+    # resolve() follows every symlink, so ~/scripts/... (a link into ~/deploy) is caught,
+    # and so is a path that only reaches ~/deploy through a link further up.
+    resolved = dest.resolve()
+    if resolved.is_relative_to(DEPLOY_ROOT.resolve()):
+        raise DeployedTreeError(
+            f"refusing to write {dest} (resolves to {resolved}, under {DEPLOY_ROOT}): "
+            "that is the deployed tree. Write into a host-forge/scripts working clone "
+            "or worktree and ship it through a PR and forge-deploy."
+        )
+
+
+def write_vendored(dest: Path) -> tuple[Path, bool]:
     """Write the vendored copy. Returns ``(path, changed)``.
 
     Writes only when the content differs, so a no-op regeneration leaves the mtime alone
-    and does not look like a change to git or to the daily cron.
+    and does not look like a change to git or to the daily cron. Raises
+    :class:`DeployedTreeError` for a destination under ``~/deploy/``.
     """
-    dest = dest or DEFAULT_VENDORED_PATH
+    _refuse_deployed_tree(dest)
     rendered = render_vendored()
     if dest.exists() and dest.read_text(encoding="utf-8") == rendered:
         return dest, False
@@ -111,22 +143,33 @@ def main(argv: list[str] | None = None) -> int:
         help="write the file; without this, only report whether it is up to date",
     )
     parser.add_argument(
-        "--output",
+        "--dest",
         type=Path,
-        default=DEFAULT_VENDORED_PATH,
-        help=f"destination path (default: {DEFAULT_VENDORED_PATH})",
+        default=None,
+        help=(
+            "path of the vendored copy. Required with --write, and must be in a "
+            "host-forge/scripts working clone or worktree, never under ~/deploy/. "
+            f"Without --write it defaults to the deployed copy ({DEPLOYED_VENDORED_PATH})"
+        ),
     )
     args = parser.parse_args(argv)
 
     if not args.write:
+        dest = args.dest or DEPLOYED_VENDORED_PATH
         rendered = render_vendored()
-        if args.output.exists() and args.output.read_text(encoding="utf-8") == rendered:
-            print(f"up to date: {args.output}")
+        if dest.exists() and dest.read_text(encoding="utf-8") == rendered:
+            print(f"up to date: {dest}")
             return 0
-        print(f"OUT OF DATE: {args.output} — rerun with --write")
+        print(f"OUT OF DATE: {dest} — regenerate it in a working clone with --write --dest")
         return 1
 
-    dest, changed = write_vendored(args.output)
+    if args.dest is None:
+        parser.error("--write needs --dest: a host-forge/scripts working clone or worktree path")
+    try:
+        dest, changed = write_vendored(args.dest)
+    except DeployedTreeError as exc:
+        print(f"error: {exc}", file=sys.stderr)
+        return 2
     print(f"{'wrote' if changed else 'unchanged'}: {dest}")
     return 0
 

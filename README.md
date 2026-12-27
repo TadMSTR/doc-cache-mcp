@@ -133,10 +133,19 @@ provisional_exclude: [pastebin.com, .ngrok-free.app]   # never self-service
 
 The allowlist is a git-backed YAML file (`DOC_CACHE_MCP_ALLOWLIST_PATH`), re-read on every
 call, so edits take effect without a restart. `doc-sync.py` enforces the same policy at fetch
-time through `doc_cache_allowlist.py`, a copy of `allowlist.py` generated next to it with
-`python -m doc_cache_mcp.vendoring --write`. Regenerate it after any change to
-`allowlist.py`, and commit it wherever `doc-sync.py` lives. Upgrading to 0.3.1 without
-regenerating it leaves fetch time admitting IP-literal hosts.
+time through `doc_cache_allowlist.py`, a copy of `allowlist.py` generated next to it. Regenerate
+it after any change to `allowlist.py`, into a working clone or worktree of the repository
+`doc-sync.py` lives in, and commit it there:
+
+```bash
+python -m doc_cache_mcp.vendoring --write --dest <clone>/scripts/doc_cache_allowlist.py
+```
+
+`--write` needs `--dest`, and refuses any destination that resolves under `~/deploy/`,
+following symlinks. On forge `~/scripts` points into that deploy-only clone, which only
+`forge-deploy` changes. Without `--write` the command checks the deployed copy
+(`~/scripts/doc_cache_allowlist.py`, or `--dest`) and exits 1 if it is out of date.
+Upgrading to 0.3.1 without regenerating it leaves fetch time admitting IP-literal hosts.
 
 ## Architecture
 
@@ -164,7 +173,7 @@ them to match yours.
 | `DOC_CACHE_MCP_PORT` | no | `8503` | Bind port. |
 | `DOC_CACHE_MCP_DOCSYNC_PATH` | no | `~/scripts/doc-sync.py` | Shared doc-sync logic to import. |
 | `DOC_CACHE_MCP_CONFIG_PATH` | no | `~/docs/doc-sync.yml` | Docs cache config the write tools edit (symlink resolved before writing). |
-| `DOC_CACHE_MCP_ALLOWLIST_PATH` | no | `~/repos/gitea/host-forge-scripts/doc-cache-allowlist.yml` | Source-URL allowlist. Missing or malformed denies everything. |
+| `DOC_CACHE_MCP_ALLOWLIST_PATH` | no | `doc-cache-allowlist.yml` in the parent of the directory `~/scripts` resolves to (the tree `doc-sync.py` ships in) | Source-URL allowlist. Missing or malformed denies everything. |
 | `DOC_CACHE_MCP_PROVISIONAL_CACHE_DIR` | no | `~/.claude/docs-provisional` | Where provisional chunks go. `doc-sync.py` reads the same variable with the same default. Keep it outside any directory indexed as agent memory. |
 | `DOC_CACHE_MCP_GIT_COMMIT` | no | `true` | Commit `doc-sync.yml` after each change. `false` writes the file only (`outcome: written`). |
 | `DOC_CACHE_MCP_GIT_PUSH` | no | `false` | Push that commit. **Off by default**; see [Pushing](#pushing). |
@@ -424,7 +433,13 @@ pm2 logs doc-cache-mcp
 with the `telemetry` extra, into `/opt/venvs/doc-cache-mcp/releases/<sha>`, checks the
 installed version against `pyproject.toml`, points `current` at it and restarts the process.
 The ecosystem file runs `current/bin/doc-cache-mcp` with the venv root as its working
-directory, and reads the allowlist from the deploy-only clone of host-forge/scripts. PM2
+directory, and reads the allowlist from the deploy-only clone of host-forge/scripts. It also
+reads `~/.secrets/forge.env` and passes on two names from it, `INFLUXDB_URL` and
+`INFLUXDB_TOKEN`, and nothing else; `INFLUXDB_DATABASE` is set to `forge` in the file. A
+missing or unreadable `forge.env` leaves both unset, and the server starts with metrics off.
+PM2 stores the env it starts a process with, so `pm2 env`, `pm2 describe`, `pm2 jlist` and
+`~/.pm2/dump.pm2` all show the token: when checking the env, print key names only (`pm2 jlist
+| jq '.[] | select(.name == "doc-cache-mcp") | .pm2_env.env | keys'`). PM2
 keeps the exec path, cwd and env it started with, so a change to `ecosystem.config.js`
 needs a delete and start, not a restart. The install script under
 [Installation](#installation) remains the way to build a venv by hand elsewhere.
@@ -481,11 +496,13 @@ with `pip install ".[telemetry]"`.
 ### Failure behaviour
 
 Metric emission is best-effort and never fails a tool call, but it is **not silent**. An
-unset `INFLUXDB_URL` is the intended disabled state and logs nothing. A backend that is
-*configured and failing* warns exactly once per process:
+unset `INFLUXDB_URL` turns metrics off. The server says so once at startup and then stays
+quiet per call. A backend that is *configured and failing* warns exactly once per process:
 
 | Event | Meaning |
 |-------|---------|
+| `influx_disabled` | Logged at startup: `INFLUXDB_URL` is not set, so metrics are off for this process. `missing` lists the unset names. A deployment that runs without InfluxDB on purpose sees this line once per start. Until 0.4.2 this state logged nothing, which is how metrics went off on forge without anyone noticing. |
+| `influx_token_missing` | Logged at startup: `INFLUXDB_URL` is set but `INFLUXDB_TOKEN` is not. Writes are attempted without a token. |
 | `influx_init_failed` | `INFLUXDB_URL` is set but the client could not be built (usually the `[telemetry]` extra is missing). Writes are disabled for the process and not retried. |
 | `influx_write_failed` | The client built but a write failed. This — not `influx_init_failed` — is what a wrong or unreachable `INFLUXDB_URL` looks like, because `InfluxDBClient3` connects lazily and so builds successfully against any host. Writes keep being attempted, since a write failure is often transient. |
 

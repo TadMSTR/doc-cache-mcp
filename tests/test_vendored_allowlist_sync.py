@@ -17,9 +17,9 @@ from pathlib import Path
 
 import pytest
 
-from doc_cache_mcp.vendoring import DEFAULT_VENDORED_PATH, render_vendored, write_vendored
+from doc_cache_mcp.vendoring import DEPLOYED_VENDORED_PATH, render_vendored, write_vendored
 
-VENDORED = DEFAULT_VENDORED_PATH
+VENDORED = DEPLOYED_VENDORED_PATH
 
 pytestmark = pytest.mark.skipif(
     not VENDORED.exists(),
@@ -30,8 +30,9 @@ pytestmark = pytest.mark.skipif(
 def test_vendored_copy_matches_regeneration():
     assert VENDORED.read_text(encoding="utf-8") == render_vendored(), (
         f"{VENDORED} is out of date — regenerate it with "
-        "`python -m doc_cache_mcp.vendoring --write` and commit the result to "
-        "host-forge/scripts, so the cron's fetch-time guard matches the server's "
+        "`python -m doc_cache_mcp.vendoring --write --dest <clone>/scripts/"
+        "doc_cache_allowlist.py` in a host-forge/scripts working clone, and ship it "
+        "through a PR and forge-deploy, so the cron's fetch-time guard matches the server's "
         "add-time guard. Do not hand-edit the vendored copy."
     )
 

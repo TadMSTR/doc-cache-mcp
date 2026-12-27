@@ -66,8 +66,9 @@ def init_tracing() -> None:
 # emit_metric() re-entering the connect path (vikunja#575 item 3, #580).
 #
 # The sentinel is a distinct flag rather than an overloaded None so "never tried"
-# and "tried and failed" stay distinguishable: a missing env var is the intended
-# disabled path and must stay silent, a failed init must warn exactly once.
+# and "tried and failed" stay distinguishable: a missing env var is the disabled
+# path and stays silent per call (init_metrics() reports it once at startup), a
+# failed init must warn exactly once.
 #
 # SECURITY: the warning carries the exception *class*, never str(exc). An InfluxDB
 # error can echo the host or the token, and both would land verbatim in a log.
@@ -84,7 +85,7 @@ def _get_influx():
         return None
     url = os.environ.get("INFLUXDB_URL", "")
     if not url:
-        return None  # backend not configured — intended disabled path, stay silent
+        return None  # not configured; init_metrics() already said so at startup
     try:
         from influxdb_client_3 import InfluxDBClient3
 
@@ -112,6 +113,36 @@ def _get_influx():
             ),
         )
     return _influx
+
+
+def init_metrics() -> None:
+    """Warn once at startup when the InfluxDB backend is not fully configured.
+
+    A missing ``INFLUXDB_URL`` used to be silent by design. That is how metrics went off
+    for weeks after a clean PM2 recreate dropped the env vars that had only ever leaked in
+    from a shell, taking the DocCacheAuditSinkErrors alert with them (vikunja#1298). A
+    deployment that runs without InfluxDB on purpose gets this one line per process start.
+
+    Names only, never values: the token is a credential.
+    """
+    missing = [var for var in ("INFLUXDB_URL", "INFLUXDB_TOKEN") if not os.environ.get(var)]
+    if not missing:
+        return
+    log.warning(
+        "influx_disabled" if "INFLUXDB_URL" in missing else "influx_token_missing",
+        missing=missing,
+        detail=(
+            # One "<VAR> not set" per name: deploy checks grep the log for
+            # "INFLUXDB_URL not set", which a joined list would hide.
+            "; ".join(f"{var} not set" for var in missing)
+            + ": "
+            + (
+                "metric writes are off for this process."
+                if "INFLUXDB_URL" in missing
+                else "metric writes will be attempted without a token."
+            )
+        ),
+    )
 
 
 def emit_metric(measurement: str, tags: dict[str, str], fields: dict[str, Any]) -> None:
