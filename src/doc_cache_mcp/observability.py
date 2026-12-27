@@ -132,7 +132,10 @@ def init_metrics() -> None:
         "influx_disabled" if "INFLUXDB_URL" in missing else "influx_token_missing",
         missing=missing,
         detail=(
-            f"{', '.join(missing)} not set: "
+            # One "<VAR> not set" per name: deploy checks grep the log for
+            # "INFLUXDB_URL not set", which a joined list would hide.
+            "; ".join(f"{var} not set" for var in missing)
+            + ": "
             + (
                 "metric writes are off for this process."
                 if "INFLUXDB_URL" in missing

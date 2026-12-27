@@ -9,7 +9,8 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 ## [0.4.2] — 2026-12-27
 
 InfluxDB metrics come back, and two defaults stop pointing at the agents' working clone of
-host-forge/scripts. No tool's behaviour changes for callers.
+host-forge/scripts. No MCP tool changes. The vendoring CLI does: `--write` now needs
+`--dest`, which replaces `--output` (below).
 
 ### Fixed
 

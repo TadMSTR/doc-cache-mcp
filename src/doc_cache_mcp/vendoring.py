@@ -89,6 +89,13 @@ class DeployedTreeError(ValueError):
 
 
 def _refuse_deployed_tree(dest: Path) -> None:
+    """Refuse a destination that resolves under ``DEPLOY_ROOT``.
+
+    A guard against mistakes, not a security boundary: it assumes no concurrent writer.
+    The check resolves ``dest`` and the write then goes by the unresolved path, so a link
+    swapped in between would not be seen. Anything that could swap one runs as the same
+    user and could write ``~/deploy`` directly.
+    """
     # resolve() follows every symlink, so ~/scripts/... (a link into ~/deploy) is caught,
     # and so is a path that only reaches ~/deploy through a link further up.
     resolved = dest.resolve()

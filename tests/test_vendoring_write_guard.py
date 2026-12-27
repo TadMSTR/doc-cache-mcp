@@ -60,6 +60,16 @@ def test_write_vendored_refuses_deploy_when_called_directly(deploy_root):
     assert not dest.exists()
 
 
+def test_a_sibling_that_shares_the_deploy_prefix_is_not_refused(deploy_root, tmp_path):
+    """~/deploy2 is not under ~/deploy: a string-prefix check would refuse it."""
+    sibling = tmp_path / "home" / "deploy2"
+    sibling.mkdir()
+    dest = sibling / "doc_cache_allowlist.py"
+
+    assert vendoring.main(["--write", "--dest", str(dest)]) == 0
+    assert dest.read_text(encoding="utf-8") == vendoring.render_vendored()
+
+
 def test_write_to_a_working_clone_writes_the_rendered_copy(deploy_root, tmp_path, capsys):
     clone_scripts = tmp_path / "repos" / "host-forge-scripts" / "scripts"
     clone_scripts.mkdir(parents=True)

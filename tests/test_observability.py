@@ -290,6 +290,9 @@ def test_init_metrics_names_both_when_both_are_missing(monkeypatch, rec_log):
 
     assert rec_log.warnings[0][0] == "influx_disabled"
     assert rec_log.warnings[0][1]["missing"] == ["INFLUXDB_URL", "INFLUXDB_TOKEN"]
+    detail = rec_log.warnings[0][1]["detail"]
+    assert "INFLUXDB_URL not set" in detail
+    assert "INFLUXDB_TOKEN not set" in detail
 
 
 def test_init_metrics_warns_on_a_missing_token_without_the_url(monkeypatch, rec_log):
@@ -312,14 +315,39 @@ def test_init_metrics_is_silent_when_configured(monkeypatch, rec_log):
     assert rec_log.warnings == []
 
 
-def test_server_calls_init_metrics_at_startup():
-    """The warning only helps if something calls it once per process start."""
-    import pathlib
+def _import_server_fresh(env: dict[str, str]) -> str:
+    """Import the server in a new interpreter, as a process start does; return its stdout."""
+    import os
+    import subprocess
 
-    from doc_cache_mcp import server
+    base = {k: v for k, v in os.environ.items() if not k.startswith("INFLUXDB_")}
+    out = subprocess.run(
+        [sys.executable, "-c", "import doc_cache_mcp.server"],
+        env={**base, **env},
+        capture_output=True,
+        text=True,
+        check=True,
+        timeout=60,
+    )
+    return out.stdout
 
-    src = pathlib.Path(server.__file__).read_text()
-    assert "\ninit_metrics()\n" in src
+
+def test_server_start_logs_influx_disabled_without_a_url():
+    """The warning only helps if a process start actually emits it."""
+    lines = [ln for ln in _import_server_fresh({}).splitlines() if "influx_" in ln]
+
+    assert len(lines) == 1, lines
+    assert '"influx_disabled"' in lines[0]
+    assert "INFLUXDB_URL not set" in lines[0]
+
+
+def test_server_start_is_quiet_when_influx_is_configured():
+    stdout = _import_server_fresh(
+        {"INFLUXDB_URL": "http://127.0.0.1:9/unused", "INFLUXDB_TOKEN": SECRET_TOKEN}
+    )
+
+    assert "influx_" not in stdout
+    assert SECRET_TOKEN not in stdout
 
 
 # ---------------------------------------------------------------------------

@@ -25,7 +25,13 @@ function parseEnvFile(filePath) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) continue;
     const idx = trimmed.indexOf("=");
-    env[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+    let value = trimmed.slice(idx + 1).trim();
+    // A quoted value keeps everything inside its quotes, `#` included; an unquoted one
+    // ends at ` #`, an inline comment. Without this a commented line would hand the
+    // comment text to the client as part of the URL or token.
+    const quoted = value.match(/^(["'])(.*?)\1(\s+#.*)?$/);
+    value = quoted ? quoted[2] : value.replace(/\s+#.*$/, "");
+    env[trimmed.slice(0, idx).trim()] = value;
   }
   return env;
 }

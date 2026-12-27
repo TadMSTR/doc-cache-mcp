@@ -84,14 +84,60 @@ def test_only_the_two_named_keys_pass_through(tmp_path):
     assert "fixture" not in json.dumps({k: v for k, v in env.items() if k not in PASSED})
 
 
-def test_forge_env_cannot_override_the_files_own_values(tmp_path):
-    """A same-named key in forge.env must not replace what the ecosystem file sets."""
-    baseline = _load_env(_home(tmp_path, "bare", None))
-    env = _load_env(_home(tmp_path, "full", FORGE_ENV))
+# The security-relevant assignments, pinned by value (a reverted line would otherwise fall
+# back to a default without a word): the audited allowlist copy, the loopback bind, and
+# the database Grafana reads.
+PINNED = {
+    "DOC_CACHE_MCP_ALLOWLIST_PATH": "/home/ted/deploy/host-forge-scripts/doc-cache-allowlist.yml",
+    "DOC_CACHE_MCP_HOST": "127.0.0.1",
+    "INFLUXDB_DATABASE": "forge",
+}
 
-    assert env["INFLUXDB_DATABASE"] == "forge"
-    assert env["DOC_CACHE_MCP_ALLOWLIST_PATH"] == baseline["DOC_CACHE_MCP_ALLOWLIST_PATH"]
-    assert "/deploy/" in env["DOC_CACHE_MCP_ALLOWLIST_PATH"]
+
+@pytest.mark.parametrize("forge_env", [None, FORGE_ENV], ids=["no-file", "full-file"])
+def test_security_relevant_values_are_pinned(tmp_path, forge_env):
+    """Also proves a same-named key in forge.env cannot replace what the file sets."""
+    env = _load_env(_home(tmp_path, "h", forge_env))
+
+    for key, value in PINNED.items():
+        assert env[key] == value, key
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        (
+            "INFLUXDB_URL=http://influx.fixture.invalid:8181 # inline note",
+            "http://influx.fixture.invalid:8181",
+        ),
+        (
+            "INFLUXDB_URL=http://influx.fixture.invalid:8181\t# tab note",
+            "http://influx.fixture.invalid:8181",
+        ),
+        ('INFLUXDB_URL="http://influx.fixture.invalid:8181"', "http://influx.fixture.invalid:8181"),
+        (
+            "INFLUXDB_URL='http://influx.fixture.invalid:8181' # note",
+            "http://influx.fixture.invalid:8181",
+        ),
+        (
+            'INFLUXDB_URL="http://h.fixture.invalid/#frag # kept"',
+            "http://h.fixture.invalid/#frag # kept",
+        ),
+        ("INFLUXDB_URL=http://h.fixture.invalid/#frag", "http://h.fixture.invalid/#frag"),
+    ],
+    ids=[
+        "space-comment",
+        "tab-comment",
+        "double-quoted",
+        "single-quoted-comment",
+        "hash-in-quotes",
+        "hash-no-space",
+    ],
+)
+def test_parser_strips_inline_comments_and_quotes(tmp_path, line, expected):
+    env = _load_env(_home(tmp_path, "c", line + "\n"))
+
+    assert env["INFLUXDB_URL"] == expected
 
 
 def test_missing_file_starts_with_metrics_unset(tmp_path):
