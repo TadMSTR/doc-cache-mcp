@@ -36,7 +36,7 @@ from . import __version__
 from .allowlist import PROVISIONAL, AllowlistError, classify_url, host_tier, load_allowlist
 from .config import get_settings
 from .docsync import load_doc_sync
-from .observability import configure_logging, emit_metric, init_tracing
+from .observability import configure_logging, emit_metric, init_metrics, init_tracing
 from .push import (
     COMMITTED_LOCAL,
     PUSHED,
@@ -53,6 +53,7 @@ from .push import (
 configure_logging()
 log = structlog.get_logger()
 init_tracing()
+init_metrics()
 
 mcp = FastMCP("doc-cache-mcp")
 

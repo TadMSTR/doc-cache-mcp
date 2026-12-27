@@ -1,11 +1,44 @@
 // PM2 process definition for forge deployment.
-// Runs the installed entry point over streamable-http bound to loopback. No secrets here —
-// the server holds no credentials; its only write surface is doc-sync.yml + the docs cache.
+// Runs the installed entry point over streamable-http bound to loopback. No secret is
+// written in this file, but it READS one: INFLUXDB_URL and INFLUXDB_TOKEN come from
+// ~/.secrets/forge.env, parsed here at load time (PM2 6.x has no --env-file; same pattern
+// as dockhand-mcp's ecosystem.config.js). Only those two names pass, through the named-key
+// list below; nothing else in forge.env reaches the process. A missing file or key leaves
+// the var unset: the server still starts, metrics stay off and it logs `influx_disabled`
+// once (vikunja#1298). Before 0.4.2 these vars arrived only by leaking from an interactive
+// shell, so a clean recreate turned metrics off without a word.
 // Deploy (sysadmin): `forge-deploy doc-cache-mcp` builds each release from uv.lock (with the
 // telemetry extra) into /opt/venvs/doc-cache-mcp/releases/<sha>, moves `current` and restarts
 // this process; README.md "Deploy". A change to this file needs a delete + start (PM2 keeps
 // the exec path and env of the process it started), not a restart.
 // cwd is the venv root, not the agent-writable checkout.
+"use strict";
+
+const fs = require("fs");
+const os = require("os");
+const path = require("path");
+
+function parseEnvFile(filePath) {
+  const env = {};
+  if (!fs.existsSync(filePath)) return env;
+  for (const line of fs.readFileSync(filePath, "utf8").split("\n")) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) continue;
+    const idx = trimmed.indexOf("=");
+    env[trimmed.slice(0, idx).trim()] = trimmed.slice(idx + 1).trim();
+  }
+  return env;
+}
+
+const sharedEnv = parseEnvFile(path.join(os.homedir(), ".secrets", "forge.env"));
+
+// The ONLY forge.env names this process gets. Never spread sharedEnv into env:
+// tests/test_ecosystem_env.py fails if any other key gets through.
+const influxEnv = {};
+for (const key of ["INFLUXDB_URL", "INFLUXDB_TOKEN"]) {
+  if (sharedEnv[key]) influxEnv[key] = sharedEnv[key];
+}
+
 module.exports = {
   apps: [{
     name: "doc-cache-mcp",
@@ -31,6 +64,10 @@ module.exports = {
       DOC_CACHE_MCP_GIT_PUSH: "true",
       DOC_CACHE_MCP_DEPLOY_KEY_PATH: "/home/ted/.secrets/doc-cache-mcp-deploy",
       DOC_CACHE_MCP_AUDIT_LOG_DIR: "/home/ted/.claude/comms/logs",
+      // Metrics. The database is the one Grafana reads (vikunja#1172); URL and token
+      // come from forge.env above.
+      INFLUXDB_DATABASE: "forge",
+      ...influxEnv,
       // Optional telemetry (off unless set):
       // OTEL_EXPORTER_OTLP_ENDPOINT: "http://127.0.0.1:4317",
     },

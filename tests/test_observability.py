@@ -263,6 +263,66 @@ def test_get_influx_database_reads_influxdb_database_first(monkeypatch, env, exp
 
 
 # ---------------------------------------------------------------------------
+# init_metrics — the startup warning that replaces "stay silent" (vikunja#1298)
+# ---------------------------------------------------------------------------
+
+
+def test_init_metrics_warns_once_naming_a_missing_url(monkeypatch, rec_log):
+    """Metrics were off for weeks with nothing in the log. Say so at startup."""
+    monkeypatch.delenv("INFLUXDB_URL", raising=False)
+    monkeypatch.setenv("INFLUXDB_TOKEN", SECRET_TOKEN)
+
+    observability.init_metrics()
+
+    assert [e for e, _ in rec_log.warnings] == ["influx_disabled"]
+    kw = rec_log.warnings[0][1]
+    assert kw["missing"] == ["INFLUXDB_URL"]
+    # Deploy row 2 greps the log for this phrase.
+    assert kw["detail"].startswith("INFLUXDB_URL not set")
+    assert SECRET_TOKEN not in rec_log.payload_text()
+
+
+def test_init_metrics_names_both_when_both_are_missing(monkeypatch, rec_log):
+    monkeypatch.delenv("INFLUXDB_URL", raising=False)
+    monkeypatch.delenv("INFLUXDB_TOKEN", raising=False)
+
+    observability.init_metrics()
+
+    assert rec_log.warnings[0][0] == "influx_disabled"
+    assert rec_log.warnings[0][1]["missing"] == ["INFLUXDB_URL", "INFLUXDB_TOKEN"]
+
+
+def test_init_metrics_warns_on_a_missing_token_without_the_url(monkeypatch, rec_log):
+    monkeypatch.setenv("INFLUXDB_URL", SECRET_URL)
+    monkeypatch.delenv("INFLUXDB_TOKEN", raising=False)
+
+    observability.init_metrics()
+
+    assert [e for e, _ in rec_log.warnings] == ["influx_token_missing"]
+    assert rec_log.warnings[0][1]["missing"] == ["INFLUXDB_TOKEN"]
+    assert SECRET_URL not in rec_log.payload_text()
+
+
+def test_init_metrics_is_silent_when_configured(monkeypatch, rec_log):
+    monkeypatch.setenv("INFLUXDB_URL", "http://127.0.0.1:8182")
+    monkeypatch.setenv("INFLUXDB_TOKEN", SECRET_TOKEN)
+
+    observability.init_metrics()
+
+    assert rec_log.warnings == []
+
+
+def test_server_calls_init_metrics_at_startup():
+    """The warning only helps if something calls it once per process start."""
+    import pathlib
+
+    from doc_cache_mcp import server
+
+    src = pathlib.Path(server.__file__).read_text()
+    assert "\ninit_metrics()\n" in src
+
+
+# ---------------------------------------------------------------------------
 # The write path — the half that must not be dropped (#580)
 # ---------------------------------------------------------------------------
 

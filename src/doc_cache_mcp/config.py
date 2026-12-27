@@ -10,7 +10,21 @@ from __future__ import annotations
 
 from pathlib import Path
 
+from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+
+
+def _default_allowlist_path() -> Path:
+    """The allowlist beside the deployed ``doc-sync.py``: one tree supplies both.
+
+    ``~/scripts`` is a symlink to the ``scripts/`` dir of the deployed host-forge/scripts
+    tree (``~/deploy/host-forge-scripts`` on forge since deploy-standard p4), and the
+    allowlist sits at that tree's root. Resolving it here means a start without
+    ``DOC_CACHE_MCP_ALLOWLIST_PATH`` reads the copy forge-deploy shipped, never the agents'
+    working clone (vikunja#1874). Called lazily, so importing this module never touches the
+    filesystem.
+    """
+    return (Path.home() / "scripts").resolve().parent / "doc-cache-allowlist.yml"
 
 
 class Settings(BaseSettings):
@@ -34,10 +48,10 @@ class Settings(BaseSettings):
     # The docs cache config the add-tool edits (symlink resolved before writing/committing).
     config_path: Path = Path.home() / "docs" / "doc-sync.yml"
 
-    # Source-URL allowlist data file (git-backed, sysadmin-editable). Default-deny.
-    allowlist_path: Path = (
-        Path.home() / "repos" / "gitea" / "host-forge-scripts" / "doc-cache-allowlist.yml"
-    )
+    # Source-URL allowlist data file (git-backed, sysadmin-editable). Default-deny. The
+    # allowlist is a control, so the default is the deployed copy; an explicit env value
+    # (as the ecosystem file sets) still wins.
+    allowlist_path: Path = Field(default_factory=_default_allowlist_path)
 
     # Commit doc-sync.yml to git after a successful add. Set false to stage-only / leave
     # commits to a human or the cron (see plan.md open question).

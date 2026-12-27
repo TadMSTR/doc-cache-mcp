@@ -6,6 +6,46 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/).
 
 ## [Unreleased]
 
+## [0.4.2] — 2026-12-27
+
+InfluxDB metrics come back, and two defaults stop pointing at the agents' working clone of
+host-forge/scripts. No tool's behaviour changes for callers.
+
+### Fixed
+
+- **Metrics env comes from the ecosystem file** (vikunja #1298 (id 1381)).
+  `ecosystem.config.js` now parses `~/.secrets/forge.env` and passes `INFLUXDB_URL` and
+  `INFLUXDB_TOKEN` through a list of those two names only, never the whole file, the way
+  dockhand-mcp does. It sets `INFLUXDB_DATABASE=forge` directly. Before this the vars
+  reached the process only by leaking from an interactive shell. The deploy-standard p6b
+  clean recreate removed the leak, so every `emit_metric` call had done nothing since then,
+  and the DocCacheAuditSinkErrors alert could not fire. A missing file or key leaves the var
+  unset and the server starts as before. `tests/test_ecosystem_env.py` loads the file under
+  `node` with a fixture `forge.env` full of other keys, and fails if any of them gets
+  through or overrides a value the file sets.
+- **A missing `INFLUXDB_URL` is no longer silent.** New `observability.init_metrics()`,
+  called once at server start, logs `influx_disabled` (`INFLUXDB_URL not set: metric writes
+  are off for this process.`), or `influx_token_missing` when only the token is absent. It
+  logs names only, never values. Per-call emission stays silent, so this is one line per
+  process start.
+
+### Changed
+
+- **`allowlist_path` defaults to the deployed tree** (vikunja #1874 (id 1957)). The default
+  is now `doc-cache-allowlist.yml` beside the `doc-sync.py` that `~/scripts` resolves to,
+  `~/deploy/host-forge-scripts/` on forge, instead of `~/repos/gitea/host-forge-scripts/`.
+  It is computed when `Settings` is built, not at import. forge's ecosystem file already set
+  `DOC_CACHE_MCP_ALLOWLIST_PATH` to that copy (0.4.1 deploy, doc-cache-mcp#13) and still
+  does; the default matters to a start without it.
+- **`vendoring --write` refuses the deployed tree.** `--write` now needs `--dest` (the old
+  `--output`). It exits non-zero for a destination that resolves under `~/deploy/`, symlinks
+  followed, so `~/scripts/...` is refused too. Since deploy-standard p4 the old default,
+  `~/scripts/doc_cache_allowlist.py`, wrote into the deploy-only clone, outside any PR.
+  `DEFAULT_VENDORED_PATH` is renamed `DEPLOYED_VENDORED_PATH`; the drift test and a check
+  without `--write` still read it. The generated header is unchanged, so the vendored copy
+  in host-forge/scripts does not need regenerating.
+
+
 ### Security
 
 - **Secret scanning in CI** (`.github/workflows/secret-scan.yml`, repo standard B14).

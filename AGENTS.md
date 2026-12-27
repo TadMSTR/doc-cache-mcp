@@ -11,7 +11,8 @@ grant (ADR-0005) with five narrow verbs + a tiered source-URL policy.
 - `src/doc_cache_mcp/allowlist.py` — source-URL classification (SSRF, cache-poisoning and
   content-trust policy; open-edit floor; provisional tier). **The security core.** Changes
   here need a security re-look, and a regenerated vendored copy in host-forge/scripts
-  (`python -m doc_cache_mcp.vendoring --write`).
+  (`python -m doc_cache_mcp.vendoring --write --dest <working clone>/scripts/doc_cache_allowlist.py`;
+  it refuses `~/deploy/`).
 - `src/doc_cache_mcp/docsync.py` — loads the shared `doc-sync.py` by path (hyphenated name,
   outside any package).
 - `src/doc_cache_mcp/config.py` — env-var settings (`DOC_CACHE_MCP_*`).
