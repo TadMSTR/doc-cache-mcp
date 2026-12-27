@@ -3,8 +3,8 @@
 // written in this file, but it READS one: INFLUXDB_URL and INFLUXDB_TOKEN come from
 // ~/.secrets/forge.env, parsed here at load time (PM2 6.x has no --env-file; same pattern
 // as dockhand-mcp's ecosystem.config.js). Only those two names pass, through the named-key
-// list below; nothing else in forge.env reaches the process. A missing file or key leaves
-// the var unset: the server still starts, metrics stay off and it logs `influx_disabled`
+// list below; nothing else in forge.env reaches the process. A missing or unreadable file,
+// or a missing key, leaves the var unset: the server still starts, metrics stay off and it logs `influx_disabled`
 // once (vikunja#1298). Before 0.4.2 these vars arrived only by leaking from an interactive
 // shell, so a clean recreate turned metrics off without a word.
 // Deploy (sysadmin): `forge-deploy doc-cache-mcp` builds each release from uv.lock (with the
@@ -20,8 +20,16 @@ const path = require("path");
 
 function parseEnvFile(filePath) {
   const env = {};
-  if (!fs.existsSync(filePath)) return env;
-  for (const line of fs.readFileSync(filePath, "utf8").split("\n")) {
+  // A missing or unreadable file (a mode or owner change, a directory) leaves every key
+  // unset. Throwing here would stop PM2 loading this file, and the server with it, for an
+  // optional metrics credential.
+  let text;
+  try {
+    text = fs.readFileSync(filePath, "utf8");
+  } catch {
+    return env;
+  }
+  for (const line of text.split("\n")) {
     const trimmed = line.trim();
     if (!trimmed || trimmed.startsWith("#") || !trimmed.includes("=")) continue;
     const idx = trimmed.indexOf("=");

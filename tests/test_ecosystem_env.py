@@ -171,3 +171,23 @@ def test_empty_or_absent_keys_are_left_unset(tmp_path):
     assert "INFLUXDB_URL" not in env
     assert "INFLUXDB_TOKEN" not in env
     assert "GITEA_TOKEN" not in env
+
+
+def _home_with_unreadable_env(tmp_path: Path, name: str) -> Path:
+    # A directory where the file should be: readFileSync throws EISDIR for every uid,
+    # root included, so this stands in for a mode or ownership change that CI can't
+    # reproduce as root.
+    home = _home(tmp_path, name, None)
+    (home / ".secrets" / "forge.env").mkdir()
+    return home
+
+
+def test_unreadable_file_still_loads_with_metrics_unset(tmp_path):
+    """An existing but unreadable forge.env must not stop PM2 loading the file: the
+    credential is optional, so the server starts and reports metrics off."""
+    env = _load_env(_home_with_unreadable_env(tmp_path, "unreadable"))
+
+    assert "INFLUXDB_URL" not in env
+    assert "INFLUXDB_TOKEN" not in env
+    for key, value in PINNED.items():
+        assert env[key] == value, key

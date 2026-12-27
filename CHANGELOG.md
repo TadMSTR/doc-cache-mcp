@@ -20,8 +20,8 @@ host-forge/scripts. No MCP tool changes. The vendoring CLI does: `--write` now n
   dockhand-mcp does. It sets `INFLUXDB_DATABASE=forge` directly. Before this the vars
   reached the process only by leaking from an interactive shell. The deploy-standard p6b
   clean recreate removed the leak, so every `emit_metric` call had done nothing since then,
-  and the DocCacheAuditSinkErrors alert could not fire. A missing file or key leaves the var
-  unset and the server starts as before. `tests/test_ecosystem_env.py` loads the file under
+  and the DocCacheAuditSinkErrors alert could not fire. A missing or unreadable file, or a
+  missing key, leaves the var unset and the server starts as before. `tests/test_ecosystem_env.py` loads the file under
   `node` with a fixture `forge.env` full of other keys, and fails if any of them gets
   through or overrides a value the file sets.
 - **A missing `INFLUXDB_URL` is no longer silent.** New `observability.init_metrics()`,
