@@ -643,7 +643,10 @@ def write_chunks_detail(
         created = today.isoformat()
         if fpath in old_set:
             try:
-                existing = fpath.read_text()
+                # newline="": read the bytes write_text wrote. Universal newlines would turn a
+                # body's "\r" into "\n", so that chunk would never compare equal.
+                with open(fpath, newline="") as fh:
+                    existing = fh.read()
             except (OSError, UnicodeDecodeError):
                 existing = ""
             dates = _chunk_dates(existing)
