@@ -3,7 +3,7 @@
 # TEST FIXTURE — not the live script. doc-cache-mcp never loads this in production.
 #
 # A verbatim copy of host-forge-scripts/scripts/doc-sync.py, last re-copied 2027-01-01
-# (nightly-job-reds-2027-01: unchanged chunks are kept). The memsearch index step it was
+# (nightly-job-reds-2027-01: unchanged chunks are kept, refreshes spread). The memsearch index step it was
 # first copied without is gone from the live script too, so it is no longer a
 # "less the index step" copy — just a copy.
 #
@@ -573,8 +573,42 @@ def _unlink_topic(service: str, topic: str, trust: str) -> list[Path]:
 # at 04:00 (#1977 (id 2060)). `expires` still has to move: memory-expire evicts a note
 # whose `expires` has passed, so a chunk that was never rewritten would leave the docs
 # tier 90 days after its last write.
+#
+# Each file's refresh point is REFRESH_WITHIN_DAYS plus a stable per-file offset below
+# REFRESH_SPREAD_DAYS, so it falls 30 to 59 days before `expires`. With one threshold for
+# every file, a cache written in one night (every file sharing one `expires`) came due in
+# one night too, and the full re-embed came back every 60 days. The offset
+# spreads that cohort over 30 nights, and a file keeps its offset, so it stays spread.
 CHUNK_TTL_DAYS      = 90
 REFRESH_WITHIN_DAYS = 30
+REFRESH_SPREAD_DAYS = 30
+
+
+def _refresh_within(fpath: Path) -> int:
+    """Days before ``expires`` at which this chunk file is rewritten (30 to 59).
+
+    Keyed on ``<service>/<file name>``, not the absolute path, so it doesn't depend on HOME
+    or the tier directory.
+    """
+    digest = hashlib.sha256(f"{fpath.parent.name}/{fpath.name}".encode()).digest()
+    return REFRESH_WITHIN_DAYS + int.from_bytes(digest[:4], "big") % REFRESH_SPREAD_DAYS
+
+
+def _yaml_value(value: str) -> str:
+    """``value`` as written after ``key: `` in chunk frontmatter.
+
+    Bare when YAML reads it back as the same string, so a chunk that parses today renders
+    byte-identical and is kept. Otherwise (a heading with ``": "`` or ``" #"``, say, or one
+    YAML reads as a bool or a number) a double-quoted string: JSON's form is valid YAML.
+    A bare heading with ``": "`` made the frontmatter unparseable, so the metadata index
+    saw no ``expires`` and memory-expire never evicted the chunk.
+    """
+    try:
+        if yaml.safe_load(f"k: {value}\n") == {"k": value}:
+            return value
+    except yaml.YAMLError:
+        pass
+    return json.dumps(value, ensure_ascii=False)
 
 
 def _render_chunk(
@@ -586,8 +620,8 @@ def _render_chunk(
         f"tier: working\n"
         f"service: {service}\n"
         f"topic: {topic}\n"
-        f"section: {chunk['title']}\n"
-        f"source_url: {url}\n"
+        f"section: {_yaml_value(chunk['title'])}\n"
+        f"source_url: {_yaml_value(url)}\n"
         f"trust: {trust}\n"
         f"created: {created}\n"
         f"expires: {expires}\n"
@@ -623,8 +657,8 @@ def write_chunks_detail(
 
     ``paths`` is every chunk file the topic now has, in chunk order. An existing file is
     left as it is (``unchanged``) when rendering it again with its own ``created`` and
-    ``expires`` gives the same bytes and its ``expires`` is more than REFRESH_WITHIN_DAYS
-    away. Otherwise it is written, keeping its ``created`` when the body is unchanged, so
+    ``expires`` gives the same bytes and its ``expires`` is more than
+    ``_refresh_within(path)`` days away. Otherwise it is written, keeping its ``created`` when the body is unchanged, so
     ``created`` means first cached. A file that doesn't parse is rewritten.
     """
     _check_service_key(service)
@@ -656,7 +690,7 @@ def write_chunks_detail(
                     service, topic, url, trust, chunk,
                     old_created.isoformat(), old_expires.isoformat(),
                 ) == existing
-                if same and (old_expires - today).days > REFRESH_WITHIN_DAYS:
+                if same and (old_expires - today).days > _refresh_within(fpath):
                     planned.append((fpath, None))
                     continue
                 if old_body == chunk["body"]:
