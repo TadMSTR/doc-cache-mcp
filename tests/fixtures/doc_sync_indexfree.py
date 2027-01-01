@@ -2,8 +2,8 @@
 # ======================================================================================
 # TEST FIXTURE — not the live script. doc-cache-mcp never loads this in production.
 #
-# A verbatim copy of host-forge-scripts/scripts/doc-sync.py (doc-cache-friction-2026-10
-# p1: provisional tier, failure state, remove_topics). The memsearch index step it was
+# A verbatim copy of host-forge-scripts/scripts/doc-sync.py, last re-copied 2027-01-01
+# (nightly-job-reds-2027-01: unchanged chunks are kept, refreshes spread). The memsearch index step it was
 # first copied without is gone from the live script too, so it is no longer a
 # "less the index step" copy — just a copy.
 #
@@ -83,9 +83,12 @@ STATE_FILE   = Path.home() / "docs" / "doc-sync-state.json"
 LOCK_FILE    = STATE_FILE.parent / (STATE_FILE.name + ".lock")
 
 # Source-URL allowlist (git-backed, sysadmin-editable). Enforced at fetch time below.
+# The default is the copy in the tree this script ships in (scripts/ is one level down), so
+# an allowlist change goes live with its forge-deploy forge-scripts-tree, not whenever the
+# ~/repos/gitea working clone happens to be pulled (it was the default until 2026-12-26).
 ALLOWLIST_FILE = Path(os.environ.get(
     "DOC_CACHE_ALLOWLIST_FILE",
-    Path.home() / "repos" / "gitea" / "host-forge-scripts" / "doc-cache-allowlist.yml",
+    Path(__file__).resolve().parents[1] / "doc-cache-allowlist.yml",
 ))
 
 # Service keys become directory names under CACHE_DIR — validate before trusting them (F-07).
@@ -565,47 +568,160 @@ def _unlink_topic(service: str, topic: str, trust: str) -> list[Path]:
     return gone
 
 
-def write_chunks(
+# A chunk is rewritten only when it changed, or when its `expires` is this close. Every
+# file used to be rewritten nightly with today's dates, so qmd re-embedded the whole cache
+# at 04:00 (#1977 (id 2060)). `expires` still has to move: memory-expire evicts a note
+# whose `expires` has passed, so a chunk that was never rewritten would leave the docs
+# tier 90 days after its last write.
+#
+# Each file's refresh point is REFRESH_WITHIN_DAYS plus a stable per-file offset below
+# REFRESH_SPREAD_DAYS, so it falls 30 to 59 days before `expires`. With one threshold for
+# every file, a cache written in one night (every file sharing one `expires`) came due in
+# one night too, and the full re-embed came back every 60 days. The offset
+# spreads that cohort over 30 nights, and a file keeps its offset, so it stays spread.
+CHUNK_TTL_DAYS      = 90
+REFRESH_WITHIN_DAYS = 30
+REFRESH_SPREAD_DAYS = 30
+
+
+def _refresh_within(fpath: Path) -> int:
+    """Days before ``expires`` at which this chunk file is rewritten (30 to 59).
+
+    Keyed on ``<service>/<file name>``, not the absolute path, so it doesn't depend on HOME
+    or the tier directory.
+    """
+    digest = hashlib.sha256(f"{fpath.parent.name}/{fpath.name}".encode()).digest()
+    return REFRESH_WITHIN_DAYS + int.from_bytes(digest[:4], "big") % REFRESH_SPREAD_DAYS
+
+
+def _yaml_value(value: str) -> str:
+    """``value`` as written after ``key: `` in chunk frontmatter.
+
+    Bare when YAML reads it back as the same string, so a chunk that parses today renders
+    byte-identical and is kept. Otherwise (a heading with ``": "`` or ``" #"``, say, or one
+    YAML reads as a bool or a number) a double-quoted string: JSON's form is valid YAML.
+    A bare heading with ``": "`` made the frontmatter unparseable, so the metadata index
+    saw no ``expires`` and memory-expire never evicted the chunk.
+    """
+    try:
+        if yaml.safe_load(f"k: {value}\n") == {"k": value}:
+            return value
+    except yaml.YAMLError:
+        pass
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _render_chunk(
+    service: str, topic: str, url: str, trust: str, chunk: dict, created: str, expires: str
+) -> str:
+    return (
+        f"---\n"
+        f"type: doc-cache\n"
+        f"tier: working\n"
+        f"service: {service}\n"
+        f"topic: {topic}\n"
+        f"section: {_yaml_value(chunk['title'])}\n"
+        f"source_url: {_yaml_value(url)}\n"
+        f"trust: {trust}\n"
+        f"created: {created}\n"
+        f"expires: {expires}\n"
+        f"tags: [doc-cache, {service}, docs]\n"
+        f"---\n\n"
+    ) + chunk["body"]
+
+
+def _chunk_dates(text: str) -> tuple[date, date, str] | None:
+    """``(created, expires, body)`` of a chunk file's text, or None if it doesn't parse."""
+    if not text.startswith("---\n"):
+        return None
+    end = text.find("\n---\n\n", 3)
+    if end < 0:
+        return None
+    fields: dict[str, str] = {}
+    for line in text[4:end].split("\n"):
+        key, sep, value = line.partition(": ")
+        if sep:
+            fields.setdefault(key, value)
+    try:
+        created = date.fromisoformat(fields["created"])
+        expires = date.fromisoformat(fields["expires"])
+    except (KeyError, ValueError):
+        return None
+    return created, expires, text[end + len("\n---\n\n"):]
+
+
+def write_chunks_detail(
     service: str, topic: str, url: str, chunks: list[dict], trust: str = "trusted"
-) -> list[Path]:
+) -> dict:
+    """Write a topic's chunks. Returns ``{paths, written, unchanged}``.
+
+    ``paths`` is every chunk file the topic now has, in chunk order. An existing file is
+    left as it is (``unchanged``) when rendering it again with its own ``created`` and
+    ``expires`` gives the same bytes and its ``expires`` is more than
+    ``_refresh_within(path)`` days away. Otherwise it is written, keeping its ``created`` when the body is unchanged, so
+    ``created`` means first cached. A file that doesn't parse is rewritten.
+    """
     _check_service_key(service)
 
-    today      = date.today().isoformat()
-    expires    = (date.today() + timedelta(days=90)).isoformat()
+    today      = date.today()
+    expires    = (today + timedelta(days=CHUNK_TTL_DAYS)).isoformat()
     out_dir    = _tier_dir(trust) / service
     out_dir.mkdir(parents=True, exist_ok=True)
 
     olds = _topic_files(out_dir, topic)
+    old_set = set(olds)
+
+    planned: list[tuple[Path, str | None]] = []  # text None: keep the file as it is
+    for i, chunk in enumerate(chunks):
+        fpath   = out_dir / f"{slug(topic)}-{i:02d}-{slug(chunk['title'])}.md"
+        created = today.isoformat()
+        if fpath in old_set:
+            try:
+                # newline="": read the bytes write_text wrote. Universal newlines would turn a
+                # body's "\r" into "\n", so that chunk would never compare equal.
+                with open(fpath, newline="") as fh:
+                    existing = fh.read()
+            except (OSError, UnicodeDecodeError):
+                existing = ""
+            dates = _chunk_dates(existing)
+            if dates is not None:
+                old_created, old_expires, old_body = dates
+                same = _render_chunk(
+                    service, topic, url, trust, chunk,
+                    old_created.isoformat(), old_expires.isoformat(),
+                ) == existing
+                if same and (old_expires - today).days > _refresh_within(fpath):
+                    planned.append((fpath, None))
+                    continue
+                if old_body == chunk["body"]:
+                    created = old_created.isoformat()
+        planned.append((fpath, _render_chunk(service, topic, url, trust, chunk, created, expires)))
+
+    # Old chunks go first, as before, except the ones kept: unlinking a kept file would
+    # delete a chunk the loop above decided not to write.
+    kept = {p for p, text in planned if text is None}
     for old in olds:
-        old.unlink()
+        if old not in kept:
+            old.unlink()
     # A topic that changed tier (promoted, or repointed onto an unvetted host) must not
     # leave its chunks in the other tier's directory, still labelled as they were.
     other = _allow.TRUSTED if trust == _allow.PROVISIONAL else _allow.PROVISIONAL
     olds += _unlink_topic(service, topic, other)
 
-    written = []
-    for i, chunk in enumerate(chunks):
-        fname    = f"{slug(topic)}-{i:02d}-{slug(chunk['title'])}.md"
-        fpath    = out_dir / fname
-        frontmatter = (
-            f"---\n"
-            f"type: doc-cache\n"
-            f"tier: working\n"
-            f"service: {service}\n"
-            f"topic: {topic}\n"
-            f"section: {chunk['title']}\n"
-            f"source_url: {url}\n"
-            f"trust: {trust}\n"
-            f"created: {today}\n"
-            f"expires: {expires}\n"
-            f"tags: [doc-cache, {service}, docs]\n"
-            f"---\n\n"
-        )
-        fpath.write_text(frontmatter + chunk["body"])
-        written.append(fpath)
+    for fpath, text in planned:
+        if text is not None:
+            fpath.write_text(text)
 
-    REMOVED_PATHS.update(set(olds) - set(written))
-    return written
+    paths = [p for p, _ in planned]
+    REMOVED_PATHS.update(set(olds) - set(paths))
+    return {"paths": paths, "written": len(paths) - len(kept), "unchanged": len(kept)}
+
+
+def write_chunks(
+    service: str, topic: str, url: str, chunks: list[dict], trust: str = "trusted"
+) -> list[Path]:
+    """Every chunk file the topic now has. See :func:`write_chunks_detail`."""
+    return write_chunks_detail(service, topic, url, chunks, trust)["paths"]
 
 
 # ── Metadata index prune (vikunja#1162) ───────────────────────────────────────
@@ -706,7 +822,8 @@ _trusted_expiries = 0
 #: that carry it are at their floors: certifi 2026.10.18 drops the emSign roots whose
 #: intermediate keys were compromised (that impersonates any host, trusted ones included);
 #: requests 2.33.0 and idna 3.15 are the floors doc-cache-mcp declares for this path. This
-#: script's own venv has no requirements file (venv-advisories-2026-10 p5 audit F-02, R2-03).
+#: script's venv is rebuilt from config/doc-sync-requirements.txt, which a test keeps equal to
+#: these two tables (venv-advisories-2026-10 p5 audit F-02, R2-03; task-dispatcher-venv-uv p2 F-04).
 MIN_FETCH_LIBS = {
     "certifi": (2026, 10, 18),
     "requests": (2, 33, 0),
@@ -804,9 +921,13 @@ def sync_entry_detail(service: str, entry: dict) -> dict:
         if not chunks:
             log.warning(f"[{service}] {topic} — no chunks extracted, skipping")
             return {"status": "ok", "chunks": 0, "trust": trust, "error": None}
-        written  = write_chunks(service, topic, url, chunks, trust)
-        log.info(f"[{service}] {topic} — {len(written)} chunks written ({trust})")
-        return {"status": "ok", "chunks": len(written), "trust": trust, "error": None}
+        detail   = write_chunks_detail(service, topic, url, chunks, trust)
+        n        = len(detail["paths"])
+        log.info(
+            f"[{service}] {topic} — {n} chunks ({detail['written']} written, "
+            f"{detail['unchanged']} unchanged) ({trust})"
+        )
+        return {"status": "ok", "chunks": n, "trust": trust, "error": None}
     except Exception as e:
         log.error(f"[{service}] {topic} — FAILED: {e}")
         return {"status": "failing", "chunks": -1, "trust": None, "error": str(e)[:200]}
